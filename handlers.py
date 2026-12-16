@@ -762,6 +762,14 @@ async def _actor_is_owner(event: ChatMemberUpdated, ctx: BotContext) -> bool:
     # Telegram не сообщает реальный аккаунт анонимного администратора
     # (from_user = GroupAnonymousBot). Разрешаем действие, только если кто-то
     # из настроенных владельцев является администратором/создателем этого чата.
+    if ctx.settings.allow_anonymous_admin:
+        logger.info(
+            "Действие с ботом в чате %s выполнено анонимным администратором (ID %s); "
+            "ALLOW_ANONYMOUS_ADMIN=true — разрешаю (реальный аккаунт Telegram не сообщает)",
+            event.chat.id,
+            actor_id,
+        )
+        return True
     matched = await _owners_are_chat_admins(event.chat.id, ctx)
     if matched:
         logger.info(
@@ -774,7 +782,8 @@ async def _actor_is_owner(event: ChatMemberUpdated, ctx: BotContext) -> bool:
         return True
     logger.warning(
         "Действие с ботом в чате %s выполнено анонимным администратором (ID %s), "
-        "но никто из владельцев (%s) не является администратором/создателем чата",
+        "но никто из владельцев (%s) не является администратором/создателем чата "
+        "(ALLOW_ANONYMOUS_ADMIN=false)",
         event.chat.id,
         actor_id,
         _format_ids(ctx.settings.owner_ids),

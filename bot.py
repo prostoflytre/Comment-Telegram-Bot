@@ -110,9 +110,11 @@ async def run() -> None:
                     "Отключите Group Privacy в BotFather или сделайте бота админом."
                 )
             logger.info(
-                "Настройки: trigger_mode=%s, owner_ids=%s, allowed_chat_types=%s, allowed_chat_ids=%s",
+                "Настройки: trigger_mode=%s, owner_ids=%s, allow_anonymous_admin=%s, "
+                "allowed_chat_types=%s, allowed_chat_ids=%s",
                 settings.trigger_mode,
                 ",".join(str(owner_id) for owner_id in sorted(settings.owner_ids)),
+                settings.allow_anonymous_admin,
                 ",".join(sorted(settings.allowed_chat_types)),
                 ",".join(str(chat_id) for chat_id in sorted(settings.allowed_chat_ids)) or "все",
             )
