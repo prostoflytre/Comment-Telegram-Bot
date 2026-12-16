@@ -66,6 +66,32 @@ def _get_int_set(name: str) -> frozenset[int]:
     return frozenset(result)
 
 
+def _get_owner_ids() -> frozenset[int]:
+    """OWNER_IDS (список через запятую) или устаревший OWNER_ID (один ID)."""
+    raw = _get("OWNER_IDS", "").strip()
+    source = "OWNER_IDS"
+    if not raw:
+        raw = _get("OWNER_ID", "898012957").strip() or "898012957"
+        source = "OWNER_ID"
+    result: set[int] = set()
+    for part in raw.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            value = int(part)
+        except ValueError as exc:
+            raise ConfigError(f"{source}: {part!r} не является ID пользователя") from exc
+        if value <= 0:
+            raise ConfigError(f"{source}: ID пользователя должен быть положительным, получено {value}")
+        result.add(value)
+    if not result:
+        raise ConfigError(
+            "Не задан OWNER_IDS. Укажите ID пользователей через запятую, например OWNER_IDS=898012957,123456789"
+        )
+    return frozenset(result)
+
+
 @dataclass(frozen=True, slots=True)
 class Settings:
     telegram_bot_token: str
@@ -78,7 +104,7 @@ class Settings:
     temperature: float
 
     system_prompt_file: Path
-    owner_id: int
+    owner_ids: frozenset[int]
     trigger_mode: str
     allowed_chat_types: frozenset[str]
     allowed_chat_ids: frozenset[int]
@@ -154,7 +180,7 @@ def load_settings() -> Settings:
         max_output_tokens=_get_int("MAX_OUTPUT_TOKENS", 1500, 1, 393_216),
         temperature=_get_float("TEMPERATURE", 2.0, 0.0, 2.0),
         system_prompt_file=prompt_file,
-        owner_id=_get_int("OWNER_ID", 898012957, 1, 10**18),
+        owner_ids=_get_owner_ids(),
         trigger_mode=_get_choice(
             "TRIGGER_MODE", "all", {"all", "mention", "reply", "mention_or_reply"}
         ),

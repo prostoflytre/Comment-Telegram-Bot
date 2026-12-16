@@ -679,11 +679,38 @@ async def _answer_safe(ctx: BotContext, message: Message, text: str) -> None:
         logger.warning("Не удалось ответить на команду: %s", exc)
 
 
+ANONYMOUS_ACTOR_IDS = frozenset(
+    {
+        1087968824,  # GroupAnonymousBot — действие от имени анонимного администратора группы
+        136817688,  # Channel_Bot — действие от имени канала
+    }
+)
+
+
+def _user_display(user: Any) -> str:
+    if user is None:
+        return "неизвестно"
+    name = user.full_name or user.first_name or "пользователь"
+    if user.username:
+        name += f" (@{user.username})"
+    return name
+
+
+def _format_ids(values: Any) -> str:
+    return ",".join(str(value) for value in sorted(values))
+
+
 async def _leave_chat_with_retry(ctx: BotContext, chat_id: int) -> None:
     for attempt in range(1, 4):
         try:
             await ctx.bot.leave_chat(chat_id)
             logger.info("Бот вышел из группы %s", chat_id)
+            return
+        except TelegramBadRequest as exc:
+            logger.info("Выход из группы %s не требуется: %s", chat_id, exc)
+            return
+        except TelegramForbiddenError as exc:
+            logger.warning("Бот уже не может выйти из группы %s: %s", chat_id, exc)
             return
         except TelegramAPIError as exc:
             if attempt == 3:
@@ -698,12 +725,81 @@ async def _leave_chat_with_retry(ctx: BotContext, chat_id: int) -> None:
             await asyncio.sleep(2)
 
 
+async def _owners_are_chat_admins(chat_id: int, ctx: BotContext) -> set[int]:
+    admin_ids: set[int] = set()
+    try:
+        admins = await ctx.bot.get_chat_administrators(chat_id)
+    except TelegramAPIError as exc:
+        logger.warning("Не удалось получить администраторов чата %s: %s", chat_id, exc)
+        admins = []
+    for member in admins:
+        user = getattr(member, "user", None)
+        if user is not None:
+            admin_ids.add(user.id)
+    matched = set(admin_ids & ctx.settings.owner_ids)
+    if matched:
+        return matched
+    # Резервная проверка: вдруг список администраторов не показывает владельца
+    # из-за включённой анонимности.
+    for owner_id in ctx.settings.owner_ids:
+        try:
+            member = await ctx.bot.get_chat_member(chat_id, owner_id)
+        except TelegramAPIError:
+            continue
+        if getattr(member, "status", None) in {"creator", "administrator"}:
+            matched.add(owner_id)
+            break
+    return matched
+
+
+async def _actor_is_owner(event: ChatMemberUpdated, ctx: BotContext) -> bool:
+    actor = event.from_user
+    actor_id = actor.id if actor is not None else None
+    if actor_id in ctx.settings.owner_ids:
+        return True
+    if actor_id not in ANONYMOUS_ACTOR_IDS:
+        return False
+    # Telegram не сообщает реальный аккаунт анонимного администратора
+    # (from_user = GroupAnonymousBot). Разрешаем действие, только если кто-то
+    # из настроенных владельцев является администратором/создателем этого чата.
+    matched = await _owners_are_chat_admins(event.chat.id, ctx)
+    if matched:
+        logger.info(
+            "Действие с ботом в чате %s выполнено анонимным администратором (ID %s); "
+            "владелец %s является администратором/создателем чата — разрешаю",
+            event.chat.id,
+            actor_id,
+            _format_ids(matched),
+        )
+        return True
+    logger.warning(
+        "Действие с ботом в чате %s выполнено анонимным администратором (ID %s), "
+        "но никто из владельцев (%s) не является администратором/создателем чата",
+        event.chat.id,
+        actor_id,
+        _format_ids(ctx.settings.owner_ids),
+    )
+    return False
+
+
 async def _handle_my_chat_member(event: ChatMemberUpdated, ctx: BotContext) -> None:
-    """Выходит из групп, куда бота добавил кто-либо кроме владельца."""
+    """Выходит из групп, куда бота добавил кто-либо кроме владельцев."""
     if event.chat.type not in {"group", "supergroup"}:
         return
     old_status = event.old_chat_member.status
     new_status = event.new_chat_member.status
+    actor = event.from_user
+    actor_id = actor.id if actor is not None else None
+    if old_status != new_status:
+        logger.info(
+            "Изменение членства бота: chat=%s (%s), %s -> %s, инициатор: %s (ID %s)",
+            event.chat.id,
+            event.chat.type,
+            old_status,
+            new_status,
+            _user_display(actor),
+            actor_id,
+        )
     joined = old_status in {"left", "kicked"} and new_status in {
         "member",
         "administrator",
@@ -711,27 +807,21 @@ async def _handle_my_chat_member(event: ChatMemberUpdated, ctx: BotContext) -> N
     }
     if not joined:
         return
-    actor = event.from_user
-    actor_id = actor.id if actor is not None else None
-    if actor_id == ctx.settings.owner_id:
+    if await _actor_is_owner(event, ctx):
         logger.info(
-            "Бот добавлен в группу %s владельцем (ID %s)",
+            "Бот добавлен в группу %s владельцем или по поручению владельца: %s (ID %s)",
             event.chat.id,
+            _user_display(actor),
             actor_id,
         )
         return
-    actor_name = "неизвестно"
-    if actor is not None:
-        actor_name = actor.full_name or actor.first_name or "пользователь"
-        if actor.username:
-            actor_name += f" (@{actor.username})"
     logger.warning(
         "Бота добавил в группу %s посторонний пользователь: %s (ID %s), "
-        "владелец — %s. Выхожу из группы.",
+        "владельцы — %s. Выхожу из группы.",
         event.chat.id,
-        actor_name,
+        _user_display(actor),
         actor_id,
-        ctx.settings.owner_id,
+        _format_ids(ctx.settings.owner_ids),
     )
     await _leave_chat_with_retry(ctx, event.chat.id)
 
