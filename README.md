@@ -177,7 +177,7 @@ docker compose logs -f --tail=100
 | `DEEPSEEK_THINKING` | `disabled` | `enabled` включает режим размышлений (дороже; поднимите `MAX_OUTPUT_TOKENS`, например до 4000–8000) |
 | `DEEPSEEK_REASONING_EFFORT` | `low` | `low`, `high`, `max` при включённых размышлениях |
 | `MAX_OUTPUT_TOKENS` | `1500` | Максимум токенов ответа |
-| `TEMPERATURE` | `0.7` | Температура (игнорируется в режиме размышлений) |
+| `TEMPERATURE` | `2.0` | Максимальная температура (игнорируется в режиме размышлений) |
 | `SYSTEM_PROMPT_FILE` | `system_prompt.txt` | Путь к файлу промпта |
 | `TRIGGER_MODE` | `all` | Условие ответа |
 | `ALLOWED_CHAT_TYPES` | `group,supergroup` | Типы чатов |

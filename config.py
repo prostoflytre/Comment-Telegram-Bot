@@ -151,7 +151,7 @@ def load_settings() -> Settings:
             "DEEPSEEK_REASONING_EFFORT", "low", {"low", "high", "max"}
         ),
         max_output_tokens=_get_int("MAX_OUTPUT_TOKENS", 1500, 1, 393_216),
-        temperature=_get_float("TEMPERATURE", 0.7, 0.0, 2.0),
+        temperature=_get_float("TEMPERATURE", 2.0, 0.0, 2.0),
         system_prompt_file=prompt_file,
         trigger_mode=_get_choice(
             "TRIGGER_MODE", "all", {"all", "mention", "reply", "mention_or_reply"}
