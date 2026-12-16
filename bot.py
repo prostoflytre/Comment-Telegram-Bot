@@ -106,12 +106,13 @@ async def run() -> None:
             else:
                 logger.warning(
                     "Privacy mode включён: бот видит только команды, упоминания и ответы. "
-                    "Если бот не администратор группы, посты канала и обычные комментарии "
-                    "могут не доходить. Отключите Group Privacy в BotFather или сделайте бота админом."
+                    "Если бот не администратор группы, посты канала могут не доходить. "
+                    "Отключите Group Privacy в BotFather или сделайте бота админом."
                 )
             logger.info(
-                "Настройки: trigger_mode=%s, allowed_chat_types=%s, allowed_chat_ids=%s",
+                "Настройки: trigger_mode=%s, owner_id=%s, allowed_chat_types=%s, allowed_chat_ids=%s",
                 settings.trigger_mode,
+                settings.owner_id,
                 ",".join(sorted(settings.allowed_chat_types)),
                 ",".join(str(chat_id) for chat_id in sorted(settings.allowed_chat_ids)) or "все",
             )
