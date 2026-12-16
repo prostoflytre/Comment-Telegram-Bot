@@ -1,0 +1,15 @@
+services:
+  bot:
+    build: .
+    image: tg-deepseek-bot:latest
+    container_name: tg-deepseek-bot
+    restart: unless-stopped
+    env_file:
+      - .env
+    volumes:
+      - ./system_prompt.txt:/app/system_prompt.txt:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

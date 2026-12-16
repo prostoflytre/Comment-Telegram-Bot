@@ -1,0 +1,25 @@
+[Unit]
+Description=Telegram DeepSeek Bot
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=tgbot
+Group=tgbot
+WorkingDirectory=/opt/tg-deepseek-bot
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONUTF8=1
+Environment=PYTHONIOENCODING=utf-8
+ExecStart=/opt/tg-deepseek-bot/.venv/bin/python /opt/tg-deepseek-bot/bot.py
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+SyslogIdentifier=tg-deepseek-bot
+
+[Install]
+WantedBy=multi-user.target
