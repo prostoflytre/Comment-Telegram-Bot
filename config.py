@@ -51,15 +51,6 @@ def _get_choice(name: str, default: str, choices: set[str]) -> str:
     return value
 
 
-def _get_bool(name: str, default: bool) -> bool:
-    raw = _get(name, "true" if default else "false").lower()
-    if raw in {"1", "true", "yes", "on", "да"}:
-        return True
-    if raw in {"0", "false", "no", "off", "нет"}:
-        return False
-    raise ConfigError(f"{name} должно быть true или false, получено: {raw!r}")
-
-
 def _get_list(name: str, default: str = "") -> list[str]:
     raw = _get(name, default)
     return [part.strip() for part in raw.split(",") if part.strip()]
@@ -114,7 +105,6 @@ class Settings:
 
     system_prompt_file: Path
     owner_ids: frozenset[int]
-    allow_anonymous_admin: bool
     trigger_mode: str
     allowed_chat_types: frozenset[str]
     allowed_chat_ids: frozenset[int]
@@ -191,7 +181,6 @@ def load_settings() -> Settings:
         temperature=_get_float("TEMPERATURE", 2.0, 0.0, 2.0),
         system_prompt_file=prompt_file,
         owner_ids=_get_owner_ids(),
-        allow_anonymous_admin=_get_bool("ALLOW_ANONYMOUS_ADMIN", True),
         trigger_mode=_get_choice(
             "TRIGGER_MODE", "all", {"all", "mention", "reply", "mention_or_reply"}
         ),

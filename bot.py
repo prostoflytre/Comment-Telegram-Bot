@@ -110,11 +110,10 @@ async def run() -> None:
                     "Отключите Group Privacy в BotFather или сделайте бота админом."
                 )
             logger.info(
-                "Настройки: trigger_mode=%s, owner_ids=%s, allow_anonymous_admin=%s, "
+                "Настройки: trigger_mode=%s, owner_ids=%s, "
                 "allowed_chat_types=%s, allowed_chat_ids=%s",
                 settings.trigger_mode,
                 ",".join(str(owner_id) for owner_id in sorted(settings.owner_ids)),
-                settings.allow_anonymous_admin,
                 ",".join(sorted(settings.allowed_chat_types)),
                 ",".join(str(chat_id) for chat_id in sorted(settings.allowed_chat_ids)) or "все",
             )
@@ -126,6 +125,15 @@ async def run() -> None:
                 await bot.set_my_commands(COMMANDS)
             except TelegramAPIError as exc:
                 logger.warning("Не удалось установить команды бота: %s", exc)
+
+            # Снимаем вебхук, если он был установлен ранее, но НЕ сбрасываем
+            # накопившиеся обновления: после старта будут обработаны
+            # my_chat_member о добавлении в группы, пока бот был выключен,
+            # и бот выйдет из неразрешённых групп.
+            try:
+                await bot.delete_webhook(drop_pending_updates=False)
+            except TelegramAPIError as exc:
+                logger.warning("Не удалось снять вебхук: %s", exc)
 
             await dispatcher.start_polling(
                 bot,

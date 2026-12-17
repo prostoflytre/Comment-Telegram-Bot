@@ -607,6 +607,8 @@ async def _handle_incoming(
     ctx: BotContext,
     collector: AlbumCollector,
 ) -> None:
+    if await _leave_if_chat_forbidden(message.chat, ctx):
+        return
     is_channel_post = bool(message.is_automatic_forward)
     if is_channel_post or message.sender_chat is not None:
         logger.info(
@@ -725,31 +727,39 @@ async def _leave_chat_with_retry(ctx: BotContext, chat_id: int) -> None:
             await asyncio.sleep(2)
 
 
-async def _owners_are_chat_admins(chat_id: int, ctx: BotContext) -> set[int]:
-    admin_ids: set[int] = set()
+PRESENT_STATUSES = frozenset({"creator", "administrator", "member", "restricted"})
+
+
+async def _owners_in_chat(chat_id: int, ctx: BotContext) -> set[int]:
+    found: set[int] = set()
     try:
         admins = await ctx.bot.get_chat_administrators(chat_id)
     except TelegramAPIError as exc:
-        logger.warning("Не удалось получить администраторов чата %s: %s", chat_id, exc)
+        logger.debug("Не удалось получить администраторов чата %s: %s", chat_id, exc)
         admins = []
     for member in admins:
         user = getattr(member, "user", None)
-        if user is not None:
-            admin_ids.add(user.id)
-    matched = set(admin_ids & ctx.settings.owner_ids)
-    if matched:
-        return matched
-    # Резервная проверка: вдруг список администраторов не показывает владельца
-    # из-за включённой анонимности.
+        if user is not None and user.id in ctx.settings.owner_ids:
+            found.add(user.id)
+    if found:
+        return found
+    # Проверяем каждого владельца напрямую: он может быть обычным участником,
+    # а Telegram может скрывать реальные аккаунты анонимных администраторов.
     for owner_id in ctx.settings.owner_ids:
         try:
             member = await ctx.bot.get_chat_member(chat_id, owner_id)
-        except TelegramAPIError:
+        except TelegramAPIError as exc:
+            logger.debug(
+                "Не удалось проверить владельца %s в чате %s: %s",
+                owner_id,
+                chat_id,
+                exc,
+            )
             continue
-        if getattr(member, "status", None) in {"creator", "administrator"}:
-            matched.add(owner_id)
-            break
-    return matched
+        status = getattr(member, "status", None)
+        if status in PRESENT_STATUSES:
+            found.add(owner_id)
+    return found
 
 
 async def _actor_is_owner(event: ChatMemberUpdated, ctx: BotContext) -> bool:
@@ -760,21 +770,13 @@ async def _actor_is_owner(event: ChatMemberUpdated, ctx: BotContext) -> bool:
     if actor_id not in ANONYMOUS_ACTOR_IDS:
         return False
     # Telegram не сообщает реальный аккаунт анонимного администратора
-    # (from_user = GroupAnonymousBot). Разрешаем действие, только если кто-то
-    # из настроенных владельцев является администратором/создателем этого чата.
-    if ctx.settings.allow_anonymous_admin:
-        logger.info(
-            "Действие с ботом в чате %s выполнено анонимным администратором (ID %s); "
-            "ALLOW_ANONYMOUS_ADMIN=true — разрешаю (реальный аккаунт Telegram не сообщает)",
-            event.chat.id,
-            actor_id,
-        )
-        return True
-    matched = await _owners_are_chat_admins(event.chat.id, ctx)
+    # (from_user = GroupAnonymousBot). Разрешаем, только если кто-то из
+    # владельцев присутствует в этой группе.
+    matched = await _owners_in_chat(event.chat.id, ctx)
     if matched:
         logger.info(
             "Действие с ботом в чате %s выполнено анонимным администратором (ID %s); "
-            "владелец %s является администратором/создателем чата — разрешаю",
+            "владелец %s найден в чате — разрешаю",
             event.chat.id,
             actor_id,
             _format_ids(matched),
@@ -782,8 +784,7 @@ async def _actor_is_owner(event: ChatMemberUpdated, ctx: BotContext) -> bool:
         return True
     logger.warning(
         "Действие с ботом в чате %s выполнено анонимным администратором (ID %s), "
-        "но никто из владельцев (%s) не является администратором/создателем чата "
-        "(ALLOW_ANONYMOUS_ADMIN=false)",
+        "но никто из владельцев (%s) не найден в чате",
         event.chat.id,
         actor_id,
         _format_ids(ctx.settings.owner_ids),
@@ -791,8 +792,25 @@ async def _actor_is_owner(event: ChatMemberUpdated, ctx: BotContext) -> bool:
     return False
 
 
+async def _leave_if_chat_forbidden(chat: Chat, ctx: BotContext) -> bool:
+    """Если задан ALLOWED_CHAT_IDS, выходит из групп, которых нет в списке."""
+    if chat.type not in {"group", "supergroup"}:
+        return False
+    if not ctx.settings.allowed_chat_ids:
+        return False
+    if chat.id in ctx.settings.allowed_chat_ids:
+        return False
+    logger.warning(
+        "Группа %s не входит в ALLOWED_CHAT_IDS (%s) — выхожу из группы",
+        chat.id,
+        _format_ids(ctx.settings.allowed_chat_ids),
+    )
+    await _leave_chat_with_retry(ctx, chat.id)
+    return True
+
+
 async def _handle_my_chat_member(event: ChatMemberUpdated, ctx: BotContext) -> None:
-    """Выходит из групп, куда бота добавил кто-либо кроме владельцев."""
+    """Выходит из групп, которые не разрешены или куда добавил не владелец."""
     if event.chat.type not in {"group", "supergroup"}:
         return
     old_status = event.old_chat_member.status
@@ -815,6 +833,21 @@ async def _handle_my_chat_member(event: ChatMemberUpdated, ctx: BotContext) -> N
         "restricted",
     }
     if not joined:
+        return
+    if ctx.settings.allowed_chat_ids:
+        if event.chat.id in ctx.settings.allowed_chat_ids:
+            logger.info(
+                "Бот добавлен в разрешённую группу %s (ALLOWED_CHAT_IDS)",
+                event.chat.id,
+            )
+            return
+        logger.warning(
+            "Бота добавили в группу %s, которой нет в ALLOWED_CHAT_IDS (%s). "
+            "Выхожу из группы.",
+            event.chat.id,
+            _format_ids(ctx.settings.allowed_chat_ids),
+        )
+        await _leave_chat_with_retry(ctx, event.chat.id)
         return
     if await _actor_is_owner(event, ctx):
         logger.info(
@@ -854,18 +887,21 @@ def build_router(ctx: BotContext) -> Router:
     @router.message(CommandStart())
     async def handle_start(message: Message) -> None:
         if not _is_chat_id_allowed(message.chat.id, ctx.settings):
+            await _leave_if_chat_forbidden(message.chat, ctx)
             return
         await _answer_safe(ctx, message, START_TEXT)
 
     @router.message(Command("help"))
     async def handle_help(message: Message) -> None:
         if not _is_chat_id_allowed(message.chat.id, ctx.settings):
+            await _leave_if_chat_forbidden(message.chat, ctx)
             return
         await _answer_safe(ctx, message, HELP_TEXT)
 
     @router.message(Command("ping"))
     async def handle_ping(message: Message) -> None:
         if not _is_chat_id_allowed(message.chat.id, ctx.settings):
+            await _leave_if_chat_forbidden(message.chat, ctx)
             return
         started = time.monotonic()
         await _answer_safe(ctx, message, "🏓 pong")
@@ -874,6 +910,7 @@ def build_router(ctx: BotContext) -> Router:
     @router.message(Command("id"))
     async def handle_id(message: Message) -> None:
         if not _is_chat_id_allowed(message.chat.id, ctx.settings):
+            await _leave_if_chat_forbidden(message.chat, ctx)
             return
         lines = [f"Чат: {message.chat.type}, ID: {message.chat.id}"]
         if message.from_user is not None:
